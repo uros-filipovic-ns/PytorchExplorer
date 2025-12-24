@@ -56,9 +56,11 @@ If unset, the backend assumes the tools are discoverable on `$PATH`.
   // Use `&&` to chain multiple invocations):
   "torch_mlir_opt": "",
   "mlir_opt": "",
+  "iree_opt": "",
   "mlir_translate": "",
   "llvm_opt": "",
   "llc": "",
+  "iree_compile": "",
   "triton_opt": "",
   "triton_llvm_opt": "",
   "user_tool": "",          // first token must be an executable in $PATH
@@ -116,6 +118,7 @@ Calling this is optional but keeps /tmp tidy on long-running servers.
 |  | tosa_mlir | Torch-MLIR -> TOSA | |
 |  | linalg_on_tensors_mlir | Torch-MLIR -> Linalg-on-Tensors | |
 |  | stablehlo_mlir | Torch-MLIR -> StableHLO | |
+|  | iree_turbine_mlir | IREE Turbine exporter (PyTorch -> IREE-flavored MLIR) | Useful starting point for `iree-opt`/`iree-compile` |
 |  | llvm_mlir | Linalg-on-Tensors -> LLVM dialect | |
 |  | llvm_ir | mlir-translate --mlir-to-llvmir | |
 |  | nvptx / amdgpu / spirv | LLVM IR -> llc | |

@@ -1,5 +1,5 @@
 # Single-stage Dockerfile using slim Python base
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 # Environment variables
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -19,11 +19,11 @@ RUN apt-get update && \
       ca-certificates wget curl gnupg lsb-release software-properties-common graphviz && \
     rm -rf /var/lib/apt/lists/*
 
-# Add LLVM 22 repository
-RUN curl -L https://apt.llvm.org/llvm-snapshot.gpg.key | apt-key add - && \
-    echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy main" >> /etc/apt/sources.list && \
+# Install LLVM/MLIR 22 toolchain (works on Debian base images)
+RUN wget -qO- https://apt.llvm.org/llvm.sh | bash -s -- 22 && \
     apt-get update && \
-    apt-get -y install llvm-22-dev llvm-22-tools mlir-22-tools && \
+    apt-get install -y --no-install-recommends \
+      libmlir-22-dev mlir-22-tools && \
     rm -rf /var/lib/apt/lists/*
 
 # Add Node.js 20 repository and install runtime deps
@@ -46,7 +46,10 @@ RUN python3 -m venv /opt/venv && \
     /opt/venv/bin/pip install --pre torch-mlir torchvision \
       --extra-index-url=https://download.pytorch.org/whl/nightly/cpu \
       -f https://github.com/llvm/torch-mlir-release/releases/expanded_assets/dev-wheels && \
-    /opt/venv/bin/pip install triton fastapi uvicorn pytest httpx PyPDF2
+    /opt/venv/bin/pip install \
+      triton \
+      fastapi uvicorn pytest httpx PyPDF2 \
+      iree-compiler iree-runtime iree-turbine
 
 # Create non-root user and fix permissions
 RUN useradd -u 10001 -m --shell /usr/sbin/nologin appuser && \

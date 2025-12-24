@@ -17,6 +17,8 @@ tracing models through various IR stages and transformations.
 - **Customizable compiler pipelines** with toolchain steps like:
   - `torch-mlir-opt`
   - `mlir-opt`
+  - `iree-opt`
+  - `iree-compile`
   - `mlir-translate`
   - `opt`, `llc`, or any external tool via `$PATH`
 - **Visual pipeline builder** to control and inspect transformation flow
@@ -38,6 +40,7 @@ tracing models through various IR stages and transformations.
 - Node.js + npm
 - PyTorch
 - Torch-MLIR
+- IREE compiler tooling (optional, for `iree-opt`/`iree-compile`) and IREE Turbine (optional, for Python -> IREE MLIR)
 - LLVM with mlir-opt
 - Triton
 - graphviz - needed in case if you want PytorchExplorer to get CFG from LLVM IR in a form of pdf.

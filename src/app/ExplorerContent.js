@@ -89,6 +89,7 @@ const pytorchIROptions = [
   { value: "tosa_mlir", label: "TOSA MLIR" },
   { value: "linalg_on_tensors_mlir", label: "Linalg on Tensors MLIR" },
   { value: "stablehlo_mlir", label: "StableHLO MLIR" },
+  { value: "iree_turbine_mlir", label: "IREE Turbine MLIR" },
   { value: "llvm_mlir", label: "LLVM MLIR" },
   { value: "llvm_ir", label: "LLVM IR" },
   { value: "nvptx", label: "NVPTX" },
@@ -234,7 +235,12 @@ export default function ExplorerContent() {
   };
 
   const handleAddPass = (id, tool) => {
-    const flags = prompt(`Enter flags for ${tool}`);
+    const defaults = {
+      // Note: backend appends "<input> -o <output>" automatically.
+      "iree-compile":
+        "--iree-hal-target-backends=llvm-cpu --iree-llvmcpu-target-cpu=host --iree-opt-level=O2",
+    };
+    const flags = prompt(`Enter flags for ${tool}`, defaults[tool] || "");
     if (flags !== null) {
       updateActiveSource((s) => ({
         ...s,
@@ -429,6 +435,10 @@ export default function ExplorerContent() {
         .filter((p) => p.tool === "mlir-opt")
         .map((p) => p.flags)
         .join(" && "),
+      iree_opt: irWin.pipeline
+        .filter((p) => p.tool === "iree-opt")
+        .map((p) => p.flags)
+        .join(" && "),
       mlir_translate: irWin.pipeline
         .filter((p) => p.tool === "mlir-translate")
         .map((p) => p.flags)
@@ -439,6 +449,10 @@ export default function ExplorerContent() {
         .join(" && "),
       llc: irWin.pipeline
         .filter((p) => p.tool === "llc")
+        .map((p) => p.flags)
+        .join(" && "),
+      iree_compile: irWin.pipeline
+        .filter((p) => p.tool === "iree-compile")
         .map((p) => p.flags)
         .join(" && "),
       user_tool: irWin.pipeline
@@ -558,6 +572,24 @@ export default function ExplorerContent() {
       return { textContent: text.trim(), pdfs };
     };
 
+      const extractBinaryOutput = (output) => {
+        // Format emitted by backend:
+        // ===== BINARY OUTPUT <name> =====
+        // <base64>
+        const m = output.match(
+          /===== BINARY OUTPUT ([^=]+?) =====\n([\s\S]*?)(?=\n=====|$)/,
+        );
+        if (!m) return { text: output, binary: null };
+        const name = m[1].trim();
+        const data = m[2].trim().replace(/\s+/g, "");
+        const text =
+          output.slice(0, m.index) + output.slice(m.index + m[0].length);
+        return {
+          text: text.trim(),
+          binary: { name, data },
+        };
+      };
+
     return (
       <>
         <div
@@ -629,10 +661,17 @@ export default function ExplorerContent() {
                 "tosa_mlir",
                 "linalg_on_tensors_mlir",
                 "stablehlo_mlir",
+                "iree_turbine_mlir",
                 "llvm_mlir",
                 "raw_ir",
               ].includes(irWin.selectedIR);
               const allowMlirTranslate = allowMlirOpt;
+              const allowIreeOpt = ["iree_turbine_mlir", "raw_ir"].includes(
+                irWin.selectedIR,
+              );
+              const allowIreeCompile = ["iree_turbine_mlir", "raw_ir"].includes(
+                irWin.selectedIR,
+              );
               const allowTritonOpt = ["triton_ir", "triton_gpu_ir"].includes(
                 irWin.selectedIR,
               );
@@ -654,6 +693,8 @@ export default function ExplorerContent() {
                 !allowTorchMlirOpt &&
                 !allowMlirOpt &&
                 !allowMlirTranslate &&
+                !allowIreeOpt &&
+                !allowIreeCompile &&
                 !allowTritonOpt &&
                 !allowTritonLLVMOpt &&
                 !allowLlvmOpt &&
@@ -717,6 +758,24 @@ export default function ExplorerContent() {
                                 className="tool-btn"
                               >
                                 mlir-translate
+                              </button>
+                            )}
+                            {allowIreeOpt && (
+                              <button
+                                onClick={() => handleAddPass(irWin.id, "iree-opt")}
+                                className="tool-btn"
+                              >
+                                iree-opt
+                              </button>
+                            )}
+                            {allowIreeCompile && (
+                              <button
+                                onClick={() =>
+                                  handleAddPass(irWin.id, "iree-compile")
+                                }
+                                className="tool-btn"
+                              >
+                                iree-compile
                               </button>
                             )}
                             {allowTritonOpt && (
@@ -980,12 +1039,33 @@ export default function ExplorerContent() {
                   exploreStage.windowId === irWin.id
                     ? filterToStage(irWin.output, exploreStage.stageIdx)
                     : irWin.output;
-                const { textContent, pdfs } = extractPdfs(displayOutput);
+                const { text: maybeText, binary } =
+                  extractBinaryOutput(displayOutput);
+                const { textContent, pdfs } = extractPdfs(maybeText);
 
                 const editorOnly = pdfs.length === 0;
 
                 return (
                   <>
+                    {binary && (
+                      <div style={{ marginBottom: 8 }}>
+                        <a
+                          href={`data:application/octet-stream;base64,${binary.data}`}
+                          download={binary.name}
+                          style={{
+                            display: "inline-block",
+                            padding: "6px 10px",
+                            backgroundColor: controlBg,
+                            borderRadius: 6,
+                            fontWeight: "bold",
+                            color: theme === "light" ? "#000" : "#fff",
+                            textDecoration: "none",
+                          }}
+                        >
+                          Download {binary.name}
+                        </a>
+                      </div>
+                    )}
                     {/* Keep editor full-height if no PDFs; otherwise give it a small fixed height */}
                     <div
                       style={{

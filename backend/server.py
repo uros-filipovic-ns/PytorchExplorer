@@ -65,6 +65,12 @@ TORCH_MLIR_OPT_PATH = os.environ.get("TORCH_MLIR_OPT_PATH", "")
 LLVM_BIN_PATH = os.environ.get("LLVM_BIN_PATH", "")
 TRITON_OPT_PATH = os.environ.get("TRITON_OPT_PATH", "")
 
+try:
+    # Turbine's public APIs live in submodules (e.g. `iree.turbine.aot`).
+    from iree.turbine import aot as iree_turbine_aot  # type: ignore
+except Exception:
+    iree_turbine_aot = None
+
 
 class CodeRequest(BaseModel):
     code: str
@@ -73,9 +79,11 @@ class CodeRequest(BaseModel):
     custom_pipeline: Optional[List[str]] = []
     torch_mlir_opt: Optional[str] = ""
     mlir_opt: Optional[str] = ""
+    iree_opt: Optional[str] = ""
     mlir_translate: Optional[str] = ""
     llvm_opt: Optional[str] = ""
     llc: Optional[str] = ""
+    iree_compile: Optional[str] = ""
     triton_opt: Optional[str] = ""
     triton_llvm_opt: Optional[str] = ""
     user_tool: Optional[str] = ""
@@ -207,6 +215,10 @@ def apply_optional_passes(
                 tool_path = os.path.join(TORCH_MLIR_OPT_PATH, "torch-mlir-opt")
             elif tool == "mlir-opt":
                 tool_path = os.path.join(LLVM_BIN_PATH, "mlir-opt")
+            elif tool == "iree-opt":
+                # Installed via pip (`iree-compiler`) into the active venv and
+                # discovered via $PATH.
+                tool_path = "iree-opt"
             elif tool == "mlir-translate":
                 tool_path = os.path.join(LLVM_BIN_PATH, "mlir-translate")
             elif tool == "opt":
@@ -214,6 +226,10 @@ def apply_optional_passes(
                 tool_path = os.path.join(LLVM_BIN_PATH, "opt")
             elif tool == "llc":
                 tool_path = os.path.join(LLVM_BIN_PATH, "llc")
+            elif tool == "iree-compile":
+                # Installed via pip (`iree-compiler`) into the active venv and
+                # discovered via $PATH.
+                tool_path = "iree-compile"
             elif tool == "triton-opt":
                 tool_path = os.path.join(TRITON_OPT_PATH, "triton-opt")
             elif tool == "triton-llvm-opt":
@@ -436,6 +452,55 @@ def generate_stablehlo_mlir(
         raise IRGenerationError(f"Failed to generate StableHLO MLIR: {e}") from e
 
 
+def generate_iree_turbine_mlir(
+    model, example_input, pipeline: List[Tuple[str, str]], dump_each: bool
+) -> str:
+    if iree_turbine_aot is None:
+        raise IRGenerationError(
+            "IREE Turbine is not installed. Install it into the backend venv: "
+            "pip install iree-turbine iree-compiler iree-runtime"
+        )
+
+    try:
+        example_input = fix_input(example_input)
+
+        # Export via Turbine AOT API to an MLIR file, then read it back.
+        # Turbine 3.x expects example args as positional tensors.
+        example_args = example_input if isinstance(example_input, tuple) else (example_input,)
+        if not hasattr(iree_turbine_aot, "export"):
+            raise IRGenerationError(
+                "Unsupported iree-turbine API (missing iree.turbine.aot.export). "
+                "Please upgrade iree-turbine."
+            )
+        exported = iree_turbine_aot.export(model, *example_args)
+
+        with tempfile.NamedTemporaryFile(mode="w+", suffix=".mlir", delete=False) as f:
+            mlir_path = f.name
+
+        try:
+            if not hasattr(exported, "save_mlir"):
+                raise IRGenerationError(
+                    "Unsupported iree-turbine export object (missing save_mlir). "
+                    "Please upgrade iree-turbine."
+                )
+            exported.save_mlir(mlir_path)
+
+            with open(mlir_path, "r") as rf:
+                mlir_text = rf.read()
+        finally:
+            try:
+                os.remove(mlir_path)
+            except Exception:
+                pass
+
+        return apply_optional_passes(mlir_text, pipeline, dump_each)
+    except IRGenerationError:
+        raise
+    except Exception as e:
+        logger.exception("Error generating IREE Turbine MLIR.")
+        raise IRGenerationError(f"Failed to generate IREE Turbine MLIR: {e}") from e
+
+
 # First generate linalg on tensors, then run conversion to LLVM MLIR pipeline.
 def lower_to_llvm_mlir(model, example_input) -> str:
     example_input = fix_input(example_input)
@@ -651,6 +716,9 @@ def build_pipeline(request: CodeRequest) -> List[Tuple[str, str]]:
     if request.mlir_opt:
         for stage in request.mlir_opt.split("&&"):
             pipeline.append(("mlir-opt", stage.strip()))
+    if request.iree_opt:
+        for stage in request.iree_opt.split("&&"):
+            pipeline.append(("iree-opt", stage.strip()))
     if request.mlir_translate:
         for stage in request.mlir_translate.split("&&"):
             pipeline.append(("mlir-translate", stage.strip()))
@@ -660,6 +728,9 @@ def build_pipeline(request: CodeRequest) -> List[Tuple[str, str]]:
     if request.llc:
         for stage in request.llc.split("&&"):
             pipeline.append(("llc", stage.strip()))
+    if request.iree_compile:
+        for stage in request.iree_compile.split("&&"):
+            pipeline.append(("iree-compile", stage.strip()))
     if request.triton_opt:
         for stage in request.triton_opt.split("&&"):
             pipeline.append(("triton-opt", stage.strip()))
@@ -755,6 +826,10 @@ def process_model(request: CodeRequest) -> str:
                 )
             elif request.ir_type == "stablehlo_mlir":
                 combined_output += generate_stablehlo_mlir(
+                    model, example_input, pipeline, request.dump_after_each_opt
+                )
+            elif request.ir_type == "iree_turbine_mlir":
+                combined_output += generate_iree_turbine_mlir(
                     model, example_input, pipeline, request.dump_after_each_opt
                 )
             elif request.ir_type == "llvm_mlir":

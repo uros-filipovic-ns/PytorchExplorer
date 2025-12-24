@@ -39,6 +39,9 @@ pip install --pre torch-mlir torchvision \
 echo "Installing Triton..."
 pip install triton
 
+echo "Installing IREE compiler/runtime and IREE Turbine..."
+pip install iree-compiler iree-runtime iree-turbine
+
 echo "Installing FastAPI and Uvicorn..."
 pip install fastapi uvicorn
 
