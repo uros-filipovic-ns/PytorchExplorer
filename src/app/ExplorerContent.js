@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useSession } from "./SessionContext";
-import Editor, { loader } from "@monaco-editor/react";
+import Editor, { DiffEditor, loader } from "@monaco-editor/react";
 import {
   ConfigProvider,
   Splitter,
@@ -130,6 +130,10 @@ export default function ExplorerContent() {
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [layout, setLayout] = useState("vertical");
   const [exploreStage, setExploreStage] = useState({
+    windowId: null,
+    stageIdx: null,
+  });
+  const [diffStage, setDiffStage] = useState({
     windowId: null,
     stageIdx: null,
   });
@@ -401,7 +405,9 @@ export default function ExplorerContent() {
 
   function filterToStage(fullDump, stageIdx) {
     const slices = fullDump.split(/===== /).slice(1);
-    const block = slices[stageIdx + 1];
+    // stageIdx = -1 means initial IR (slices[0])
+    // stageIdx = i means after pass i (slices[i + 1])
+    const block = stageIdx === -1 ? slices[0] : slices[stageIdx + 1];
     if (!block) {
       // out-of-range - fallback to dump after each stage
       return fullDump.replace(/^===== .* =====\n/gm, "").trim();
@@ -410,8 +416,38 @@ export default function ExplorerContent() {
     return lines.slice(1).join("\n").trim();
   }
 
+  function getDiffPair(fullDump, stageIdx, exploreStageIdx = null) {
+    const slices = fullDump.split(/===== /).slice(1);
+    const extractContent = (block) => {
+      if (!block) return "";
+      const lines = block.split("\n");
+      return lines.slice(1).join("\n").trim();
+    };
+    // If explore mode is active, diff the explored stage vs the clicked stage
+    if (exploreStageIdx !== null) {
+      // stageIdx = -1 means initial IR (slices[0])
+      // stageIdx = i means after pass i (slices[i + 1])
+      const beforeBlock = exploreStageIdx === -1 ? slices[0] : slices[exploreStageIdx + 1];
+      const afterBlock = stageIdx === -1 ? slices[0] : slices[stageIdx + 1];
+      const before = extractContent(beforeBlock);
+      const after = extractContent(afterBlock);
+      return { before, after };
+    }
+    // Otherwise, diff before/after the clicked pass (current behavior)
+    // For stageIdx = -1 (initial IR), we can't diff before/after, so diff initial vs after first pass
+    if (stageIdx === -1) {
+      const before = extractContent(slices[0]);     // Initial IR
+      const after = slices.length > 1 ? extractContent(slices[1]) : "";  // After first pass if exists
+      return { before, after };
+    }
+    const before = extractContent(slices[stageIdx]);     // IR before this pass
+    const after = extractContent(slices[stageIdx + 1]);  // IR after this pass
+    return { before, after };
+  }
+
   const generateIR = async (id) => {
     const exploring = exploreStage.windowId === id;
+    const diffing = diffStage.windowId === id;
     updateActiveSource((s) => ({
       ...s,
       irWindows: s.irWindows.map((w) =>
@@ -459,7 +495,7 @@ export default function ExplorerContent() {
         .filter((p) => p.tool === "user-tool")
         .map((p) => p.flags)
         .join(" && "),
-      dump_after_each_opt: exploring ? true : irWin.dumpAfterEachOpt,
+      dump_after_each_opt: (exploring || diffing) ? true : irWin.dumpAfterEachOpt,
     };
 
     const apiBase =
@@ -895,6 +931,116 @@ export default function ExplorerContent() {
                   >
                     {getLabelForIR(irWin.selectedIR)}
                   </span>
+                  {/* Initial IR stage buttons */}
+                  <span
+                    style={{
+                      fontSize: "1.4em",
+                      color: "inherit",
+                      marginLeft: "4px",
+                    }}
+                  >
+                    →
+                  </span>
+                  <span
+                    style={{
+                      backgroundColor: "#a5d6a7",
+                      padding: "2px 8px",
+                      borderRadius: "4px",
+                      fontWeight: "bold",
+                      fontSize: "1.1em",
+                      color: "#000",
+                    }}
+                  >
+                    {getLabelForIR(irWin.selectedIR)}
+                  </span>
+                  <button
+                    onClick={() => {
+                      const isActive =
+                        diffStage.windowId === irWin.id &&
+                        diffStage.stageIdx === -1;
+                      if (isActive) {
+                        setDiffStage({ windowId: null, stageIdx: null });
+                      } else {
+                        setDiffStage({
+                          windowId: irWin.id,
+                          stageIdx: -1,
+                        });
+                        generateIR(irWin.id);
+                      }
+                    }}
+                    style={{
+                      marginLeft: 4,
+                      padding: "4px 8px",
+                      cursor: "pointer",
+                      fontSize: "1.1em",
+                      border: "1px solid #ccc",
+                      borderRadius: "4px",
+                      backgroundColor:
+                        diffStage.windowId === irWin.id &&
+                        diffStage.stageIdx === -1
+                          ? "#ff9800"
+                          : "#f5f5f5",
+                      color:
+                        diffStage.windowId === irWin.id &&
+                        diffStage.stageIdx === -1
+                          ? "#fff"
+                          : "#000",
+                      fontWeight:
+                        diffStage.windowId === irWin.id &&
+                        diffStage.stageIdx === -1
+                          ? "bold"
+                          : "normal",
+                      boxShadow:
+                        diffStage.windowId === irWin.id &&
+                        diffStage.stageIdx === -1
+                          ? "inset 0 2px 4px rgba(0,0,0,0.2)"
+                          : "0 2px 4px rgba(0,0,0,0.1)",
+                    }}
+                    title="Show diff: Initial IR vs after first pass"
+                  >
+                    ⇔
+                  </button>
+                  <button
+                    onClick={() => {
+                      setDiffStage({ windowId: null, stageIdx: null });
+                      setExploreStage({
+                        windowId: irWin.id,
+                        stageIdx: -1,
+                      });
+                      generateIR(irWin.id);
+                    }}
+                    style={{
+                      marginLeft: 4,
+                      padding: "4px 8px",
+                      cursor: "pointer",
+                      fontSize: "1.1em",
+                      border: "1px solid #ccc",
+                      borderRadius: "4px",
+                      backgroundColor:
+                        exploreStage.windowId === irWin.id &&
+                        exploreStage.stageIdx === -1
+                          ? "#2196F3"
+                          : "#f5f5f5",
+                      color:
+                        exploreStage.windowId === irWin.id &&
+                        exploreStage.stageIdx === -1
+                          ? "#fff"
+                          : "#000",
+                      fontWeight:
+                        exploreStage.windowId === irWin.id &&
+                        exploreStage.stageIdx === -1
+                          ? "bold"
+                          : "normal",
+                      boxShadow:
+                        exploreStage.windowId === irWin.id &&
+                        exploreStage.stageIdx === -1
+                          ? "inset 0 2px 4px rgba(0,0,0,0.2)"
+                          : "0 2px 4px rgba(0,0,0,0.1)",
+                    }}
+                    title="View Initial IR"
+                  >
+                    🔍
+                  </button>
                   {irWin.pipeline.map((p, i) => {
                     const preview =
                       p.flags.length <= 25
@@ -939,6 +1085,54 @@ export default function ExplorerContent() {
                         </span>
                         <button
                           onClick={() => {
+                            const isActive =
+                              diffStage.windowId === irWin.id &&
+                              diffStage.stageIdx === i;
+                            if (isActive) {
+                              setDiffStage({ windowId: null, stageIdx: null });
+                            } else {
+                              setDiffStage({
+                                windowId: irWin.id,
+                                stageIdx: i,
+                              });
+                              generateIR(irWin.id);
+                            }
+                          }}
+                          style={{
+                            marginLeft: 4,
+                            padding: "4px 8px",
+                            cursor: "pointer",
+                            fontSize: "1.1em",
+                            border: "1px solid #ccc",
+                            borderRadius: "4px",
+                            backgroundColor:
+                              diffStage.windowId === irWin.id &&
+                              diffStage.stageIdx === i
+                                ? "#ff9800"
+                                : "#f5f5f5",
+                            color:
+                              diffStage.windowId === irWin.id &&
+                              diffStage.stageIdx === i
+                                ? "#fff"
+                                : "#000",
+                            fontWeight:
+                              diffStage.windowId === irWin.id &&
+                              diffStage.stageIdx === i
+                                ? "bold"
+                                : "normal",
+                            boxShadow:
+                              diffStage.windowId === irWin.id &&
+                              diffStage.stageIdx === i
+                                ? "inset 0 2px 4px rgba(0,0,0,0.2)"
+                                : "0 2px 4px rgba(0,0,0,0.1)",
+                          }}
+                          title="Show diff before/after this pass"
+                        >
+                          ⇔
+                        </button>
+                        <button
+                          onClick={() => {
+                            setDiffStage({ windowId: null, stageIdx: null });
                             setExploreStage({
                               windowId: irWin.id,
                               stageIdx: i,
@@ -947,10 +1141,33 @@ export default function ExplorerContent() {
                           }}
                           style={{
                             marginLeft: 4,
-                            padding: "2px 6px",
+                            padding: "4px 8px",
                             cursor: "pointer",
                             fontSize: "1.1em",
+                            border: "1px solid #ccc",
+                            borderRadius: "4px",
+                            backgroundColor:
+                              exploreStage.windowId === irWin.id &&
+                              exploreStage.stageIdx === i
+                                ? "#2196F3"
+                                : "#f5f5f5",
+                            color:
+                              exploreStage.windowId === irWin.id &&
+                              exploreStage.stageIdx === i
+                                ? "#fff"
+                                : "#000",
+                            fontWeight:
+                              exploreStage.windowId === irWin.id &&
+                              exploreStage.stageIdx === i
+                                ? "bold"
+                                : "normal",
+                            boxShadow:
+                              exploreStage.windowId === irWin.id &&
+                              exploreStage.stageIdx === i
+                                ? "inset 0 2px 4px rgba(0,0,0,0.2)"
+                                : "0 2px 4px rgba(0,0,0,0.1)",
                           }}
+                          title="View IR at this stage"
                         >
                           🔍
                         </button>
@@ -1025,6 +1242,24 @@ export default function ExplorerContent() {
                   Reset Explore At Stage
                 </button>
               )}
+              {diffStage.windowId === irWin.id && (
+                <button
+                  onClick={() =>
+                    setDiffStage({ windowId: null, stageIdx: null })
+                  }
+                  style={{
+                    flex: 1,
+                    padding: "4px",
+                    backgroundColor: controlBg,
+                    border: "none",
+                    borderRadius: "5px",
+                    fontWeight: "bold",
+                    cursor: "pointer",
+                  }}
+                >
+                  Reset Diff View
+                </button>
+              )}
             </div>
             <div
               style={{
@@ -1035,8 +1270,10 @@ export default function ExplorerContent() {
               }}
             >
               {(() => {
+                const isDiffMode = diffStage.windowId === irWin.id;
+                const isExploreMode = exploreStage.windowId === irWin.id;
                 const displayOutput =
-                  exploreStage.windowId === irWin.id
+                  isExploreMode && !isDiffMode
                     ? filterToStage(irWin.output, exploreStage.stageIdx)
                     : irWin.output;
                 const { text: maybeText, binary } =
@@ -1044,6 +1281,16 @@ export default function ExplorerContent() {
                 const { textContent, pdfs } = extractPdfs(maybeText);
 
                 const editorOnly = pdfs.length === 0;
+
+                // Get diff pair if in diff mode
+                // If explore mode is also active, diff the explored stage vs clicked stage
+                const diffPair = isDiffMode
+                  ? getDiffPair(
+                      irWin.output,
+                      diffStage.stageIdx,
+                      isExploreMode ? exploreStage.stageIdx : null,
+                    )
+                  : null;
 
                 return (
                   <>
@@ -1073,16 +1320,29 @@ export default function ExplorerContent() {
                         minHeight: 0,
                       }}
                     >
-                      <Editor
-                        height={editorOnly ? "100%" : "260px"}
-                        language="mlir"
-                        value={textContent}
-                        onChange={() => {}}
-                        theme={
-                          theme === "light" ? "mlirTheme" : "mlirThemeDark"
-                        }
-                        options={{ readOnly: true }}
-                      />
+                      {isDiffMode ? (
+                        <DiffEditor
+                          height={editorOnly ? "100%" : "260px"}
+                          language="mlir"
+                          original={diffPair.before}
+                          modified={diffPair.after}
+                          theme={
+                            theme === "light" ? "mlirTheme" : "mlirThemeDark"
+                          }
+                          options={{ readOnly: true, renderSideBySide: true }}
+                        />
+                      ) : (
+                        <Editor
+                          height={editorOnly ? "100%" : "260px"}
+                          language="mlir"
+                          value={textContent}
+                          onChange={() => {}}
+                          theme={
+                            theme === "light" ? "mlirTheme" : "mlirThemeDark"
+                          }
+                          options={{ readOnly: true }}
+                        />
+                      )}
                     </div>
 
                     {/* PDF area fills all remaining space */}

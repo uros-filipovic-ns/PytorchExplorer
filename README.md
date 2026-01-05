@@ -36,7 +36,7 @@ tracing models through various IR stages and transformations.
 
 ### Prerequisites
 
-- Python 3.11+
+- Python 3.12+
 - Node.js + npm
 - PyTorch
 - Torch-MLIR

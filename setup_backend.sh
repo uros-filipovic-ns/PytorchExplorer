@@ -23,10 +23,10 @@ echo "Exporting LLVM 22 tools path..."
 export PATH=/usr/lib/llvm-22/bin:$PATH
 
 echo "Installing Python tools..."
-sudo apt install -y python3-pip python3.11-venv
+sudo apt install -y python3-pip python3-venv
 
 echo "Creating virtual environment..."
-python3.11 -m venv mlir_venv
+python3 -m venv mlir_venv
 source mlir_venv/bin/activate
 
 echo "Installing torch-mlir and dependencies..."
