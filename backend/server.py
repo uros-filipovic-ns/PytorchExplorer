@@ -522,21 +522,25 @@ def generate_iree_turbine_mlir(
 def generate_local_iree_mlir(
     model, example_input, pipeline: List[Tuple[str, str]], dump_each: bool
 ) -> str:
-    if iree_turbine_local is None:
+    # Prefer locally built iree-turbine, fall back to pip-installed version
+    iree_turbine_to_use = iree_turbine_local if iree_turbine_local is not None else iree_turbine_aot
+    
+    if iree_turbine_to_use is None:
         raise IRGenerationError(
-            "Local IREE Turbine is not available. Set IREE_PYTHON_PATH to point to "
-            "the locally built IREE Python bindings directory (e.g., ~/repos/iree/build/python_packages/iree_turbine)."
+            "IREE Turbine is not available. Either set IREE_PYTHON_PATH to point to "
+            "the locally built IREE Python bindings directory (e.g., ~/repos/iree/build/python_packages/iree_turbine), "
+            "or install iree-turbine via pip: pip install iree-turbine"
         )
 
     try:
         example_input = fix_input(example_input)
         example_args = example_input if isinstance(example_input, tuple) else (example_input,)
         
-        if not hasattr(iree_turbine_local, "export"):
+        if not hasattr(iree_turbine_to_use, "export"):
             raise IRGenerationError(
-                "Unsupported local iree-turbine API (missing iree.turbine.aot.export)."
+                "Unsupported iree-turbine API (missing iree.turbine.aot.export)."
             )
-        exported = iree_turbine_local.export(model, *example_args)
+        exported = iree_turbine_to_use.export(model, *example_args)
 
         with tempfile.NamedTemporaryFile(mode="w+", suffix=".mlir", delete=False) as f:
             mlir_path = f.name
@@ -818,7 +822,6 @@ def process_model(request: CodeRequest) -> str:
         if request.ir_type == "raw_ir" and request.selected_language in (
             "pytorch",
             "triton",
-            "local_iree",
         ):
             # If raw IR is requested, we execute the user code directly.
             # Prepare a fake file for linecache to make

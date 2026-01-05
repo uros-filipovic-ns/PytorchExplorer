@@ -90,6 +90,7 @@ const pytorchIROptions = [
   { value: "linalg_on_tensors_mlir", label: "Linalg on Tensors MLIR" },
   { value: "stablehlo_mlir", label: "StableHLO MLIR" },
   { value: "iree_turbine_mlir", label: "IREE Turbine MLIR" },
+  { value: "local_iree_mlir", label: "Local IREE MLIR" },
   { value: "llvm_mlir", label: "LLVM MLIR" },
   { value: "llvm_ir", label: "LLVM IR" },
   { value: "nvptx", label: "NVPTX" },
@@ -108,27 +109,6 @@ const tritonIROptions = [
 ];
 
 const rawIROptions = [{ value: "raw_ir", label: "Raw IR Output" }];
-
-const defaultLocalIREECode = `import torch
-import torch.nn as nn
-
-class MyModel(nn.Module):
-    def __init__(self):
-        super().__init__()
-        self.linear = nn.Linear(4, 4)
-
-    def forward(self, x):
-        return torch.relu(self.linear(x))
-
-model = MyModel()
-example_input = torch.randn(4, 4)
-# Uses locally built IREE tools and iree-turbine
-`;
-
-const localIREEOptions = [
-  { value: "local_iree_mlir", label: "Local IREE MLIR" },
-  { value: "raw_ir", label: "Raw IR Output" },
-];
 
 export default function ExplorerContent() {
   const { sources, setSources, activeSourceId, setActiveSourceId } =
@@ -171,7 +151,6 @@ export default function ExplorerContent() {
 
   const isTriton = selectedLanguage === "triton";
   const isPytorch = selectedLanguage === "pytorch";
-  const isLocalIREE = selectedLanguage === "local_iree";
 
   useEffect(() => {
     loader.init().then((monaco) => {
@@ -340,17 +319,13 @@ export default function ExplorerContent() {
         ? "torch_script_graph_ir"
         : lang === "triton"
           ? "triton_ir"
-          : lang === "local_iree"
-            ? "local_iree_mlir"
-            : "raw_ir";
+          : "raw_ir";
     const defaultCode =
       lang === "pytorch"
         ? defaultPyTorchCode
         : lang === "triton"
           ? defaultTritonCode
-          : lang === "local_iree"
-            ? defaultLocalIREECode
-            : defaultRawIRCode;
+          : defaultRawIRCode;
     updateActiveSource((s) => ({
       ...s,
       selectedLanguage: lang,
@@ -578,7 +553,6 @@ export default function ExplorerContent() {
   const getIROptions = () => {
     if (isTriton) return tritonIROptions;
     if (isPytorch) return pytorchIROptions;
-    if (isLocalIREE) return localIREEOptions;
     return rawIROptions;
   };
 
@@ -1528,7 +1502,6 @@ export default function ExplorerContent() {
             >
               <option value="pytorch">PyTorch</option>
               <option value="triton">Triton</option>
-              <option value="local_iree">Local IREE</option>
               <option value="raw_ir">Raw IR Input</option>
             </select>
             <div
