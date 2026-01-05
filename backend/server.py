@@ -64,12 +64,26 @@ os.makedirs(SESSION_TEMPS_ROOT, exist_ok=True)
 TORCH_MLIR_OPT_PATH = os.environ.get("TORCH_MLIR_OPT_PATH", "")
 LLVM_BIN_PATH = os.environ.get("LLVM_BIN_PATH", "")
 TRITON_OPT_PATH = os.environ.get("TRITON_OPT_PATH", "")
+IREE_OPT_PATH = os.environ.get("IREE_OPT_PATH", "")
+IREE_COMPILE_PATH = os.environ.get("IREE_COMPILE_PATH", "")
+IREE_PYTHON_PATH = os.environ.get("IREE_PYTHON_PATH", "")  # For locally built iree-turbine
 
 try:
     # Turbine's public APIs live in submodules (e.g. `iree.turbine.aot`).
     from iree.turbine import aot as iree_turbine_aot  # type: ignore
 except Exception:
     iree_turbine_aot = None
+
+# Try to import locally built iree-turbine if IREE_PYTHON_PATH is set
+iree_turbine_local = None
+if IREE_PYTHON_PATH:
+    import sys
+    if IREE_PYTHON_PATH not in sys.path:
+        sys.path.insert(0, IREE_PYTHON_PATH)
+    try:
+        from iree.turbine import aot as iree_turbine_local
+    except Exception:
+        iree_turbine_local = None
 
 
 class CodeRequest(BaseModel):
@@ -216,9 +230,11 @@ def apply_optional_passes(
             elif tool == "mlir-opt":
                 tool_path = os.path.join(LLVM_BIN_PATH, "mlir-opt")
             elif tool == "iree-opt":
-                # Installed via pip (`iree-compiler`) into the active venv and
-                # discovered via $PATH.
-                tool_path = "iree-opt"
+                if IREE_OPT_PATH:
+                    tool_path = os.path.join(IREE_OPT_PATH, "iree-opt")
+                else:
+                    # Fall back to PATH lookup (pip-installed)
+                    tool_path = "iree-opt"
             elif tool == "mlir-translate":
                 tool_path = os.path.join(LLVM_BIN_PATH, "mlir-translate")
             elif tool == "opt":
@@ -227,9 +243,11 @@ def apply_optional_passes(
             elif tool == "llc":
                 tool_path = os.path.join(LLVM_BIN_PATH, "llc")
             elif tool == "iree-compile":
-                # Installed via pip (`iree-compiler`) into the active venv and
-                # discovered via $PATH.
-                tool_path = "iree-compile"
+                if IREE_COMPILE_PATH:
+                    tool_path = os.path.join(IREE_COMPILE_PATH, "iree-compile")
+                else:
+                    # Fall back to PATH lookup (pip-installed)
+                    tool_path = "iree-compile"
             elif tool == "triton-opt":
                 tool_path = os.path.join(TRITON_OPT_PATH, "triton-opt")
             elif tool == "triton-llvm-opt":
@@ -501,6 +519,51 @@ def generate_iree_turbine_mlir(
         raise IRGenerationError(f"Failed to generate IREE Turbine MLIR: {e}") from e
 
 
+def generate_local_iree_mlir(
+    model, example_input, pipeline: List[Tuple[str, str]], dump_each: bool
+) -> str:
+    if iree_turbine_local is None:
+        raise IRGenerationError(
+            "Local IREE Turbine is not available. Set IREE_PYTHON_PATH to point to "
+            "the locally built IREE Python bindings directory (e.g., ~/repos/iree/build/python_packages/iree_turbine)."
+        )
+
+    try:
+        example_input = fix_input(example_input)
+        example_args = example_input if isinstance(example_input, tuple) else (example_input,)
+        
+        if not hasattr(iree_turbine_local, "export"):
+            raise IRGenerationError(
+                "Unsupported local iree-turbine API (missing iree.turbine.aot.export)."
+            )
+        exported = iree_turbine_local.export(model, *example_args)
+
+        with tempfile.NamedTemporaryFile(mode="w+", suffix=".mlir", delete=False) as f:
+            mlir_path = f.name
+
+        try:
+            if not hasattr(exported, "save_mlir"):
+                raise IRGenerationError(
+                    "Unsupported local iree-turbine export object (missing save_mlir)."
+                )
+            exported.save_mlir(mlir_path)
+
+            with open(mlir_path, "r") as rf:
+                mlir_text = rf.read()
+        finally:
+            try:
+                os.remove(mlir_path)
+            except Exception:
+                pass
+
+        return apply_optional_passes(mlir_text, pipeline, dump_each)
+    except IRGenerationError:
+        raise
+    except Exception as e:
+        logger.exception("Error generating Local IREE MLIR.")
+        raise IRGenerationError(f"Failed to generate Local IREE MLIR: {e}") from e
+
+
 # First generate linalg on tensors, then run conversion to LLVM MLIR pipeline.
 def lower_to_llvm_mlir(model, example_input) -> str:
     example_input = fix_input(example_input)
@@ -755,6 +818,7 @@ def process_model(request: CodeRequest) -> str:
         if request.ir_type == "raw_ir" and request.selected_language in (
             "pytorch",
             "triton",
+            "local_iree",
         ):
             # If raw IR is requested, we execute the user code directly.
             # Prepare a fake file for linecache to make
@@ -830,6 +894,10 @@ def process_model(request: CodeRequest) -> str:
                 )
             elif request.ir_type == "iree_turbine_mlir":
                 combined_output += generate_iree_turbine_mlir(
+                    model, example_input, pipeline, request.dump_after_each_opt
+                )
+            elif request.ir_type == "local_iree_mlir":
+                combined_output += generate_local_iree_mlir(
                     model, example_input, pipeline, request.dump_after_each_opt
                 )
             elif request.ir_type == "llvm_mlir":
